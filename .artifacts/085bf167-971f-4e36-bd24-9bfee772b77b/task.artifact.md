@@ -1,0 +1,7 @@
+- `[/]` Feature 1: Supabase setup & Data Models
+- `[ ]` Feature 2: Setup & Family Join Screen
+- `[ ]` Feature 3: Today Screen & Wash Logging (Eldest Confirmation)
+- `[ ]` Feature 4: Week View & Away Dates
+- `[ ]` Feature 5: Scoreboard & History Screens
+- `[ ]` Feature 6: Notifications & Offline Sync
+- `[ ]` Feature 7: APK Build Instructions
