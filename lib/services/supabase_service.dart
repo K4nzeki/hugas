@@ -14,7 +14,7 @@ class SupabaseService {
     required String url,
     required String anonKey,
   }) async {
-    await Supabase.initialize(url: url, anonKey: anonKey);
+    await Supabase.initialize(url: url, publishableKey: anonKey);
   }
 
   // Family Operations
@@ -213,7 +213,7 @@ class SupabaseService {
           'family_id': familyId,
           'washer_id': washerId,
           'covered_for_id': coveredForId,
-          'logged_at': loggedAt.toIso8601String(),
+          'logged_at': loggedAt.toUtc().toIso8601String(),
           'status': 'pending',
         })
         .select()
@@ -228,7 +228,7 @@ class SupabaseService {
     await client.from('washes').update({
       'status': 'confirmed',
       'confirmed_by_id': confirmerId,
-      'confirmed_at': DateTime.now().toIso8601String(),
+      'confirmed_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', washId);
   }
 

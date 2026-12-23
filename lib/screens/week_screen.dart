@@ -1,44 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import '../models/family.dart';
 import '../models/sibling.dart';
-import '../models/wash.dart';
-import '../services/supabase_service.dart';
+import '../services/app_store.dart';
+import '../widgets/feedback_widgets.dart';
 
-class WeekScreen extends StatefulWidget {
+class WeekScreen extends StatelessWidget {
   final Family family;
-  const WeekScreen({super.key, required this.family});
+  final AppStore appStore;
 
-  @override
-  State<WeekScreen> createState() => _WeekScreenState();
-}
-
-class _WeekScreenState extends State<WeekScreen> {
-  bool _isLoading = true;
-  List<Sibling> _siblings = [];
-  List<Wash> _washes = [];
-
-  @override
-  void initState() {
-    super.initState();
-    _loadData();
-  }
-
-  Future<void> _loadData() async {
-    setState(() => _isLoading = true);
-    try {
-      final siblings = await SupabaseService.instance.getSiblings(widget.family.id);
-      final washes = await SupabaseService.instance.getWashes(widget.family.id);
-      if (!mounted) return;
-      setState(() {
-        _siblings = siblings;
-        _washes = washes;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
-    }
-  }
+  const WeekScreen({
+    super.key,
+    required this.family,
+    required this.appStore,
+  });
 
   String _formatDateTime12Hour(DateTime dt) {
     final local = dt.toLocal();
@@ -52,34 +26,36 @@ class _WeekScreenState extends State<WeekScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
+    final washes = appStore.washes;
+    final siblings = appStore.siblings;
 
     return RefreshIndicator(
-      onRefresh: _loadData,
+      onRefresh: () async {
+        await appStore.refreshFromNetwork();
+      },
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Weekly Wash Schedule (Monday - Sunday):', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+          const Text('Weekly Wash Schedule (Monday - Sunday):', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: HugasTheme.textPrimary)),
           const SizedBox(height: 12),
-          _washes.isEmpty
-              ? const Card(child: Padding(padding: EdgeInsets.all(16.0), child: Text('No washes recorded yet.')))
+          washes.isEmpty
+              ? const Card(child: Padding(padding: EdgeInsets.all(16.0), child: Text('No washes recorded yet.', style: TextStyle(color: HugasTheme.textSecondary))))
               : ListView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
-                  itemCount: _washes.length,
+                  itemCount: washes.length,
                   itemBuilder: (context, index) {
-                    final w = _washes[index];
-                    final washer = _siblings.firstWhere((s) => s.id == w.washerId, orElse: () => Sibling(id: '', familyId: '', name: 'Unknown', ageOrder: 0, startingTotal: 0, isAway: false, createdAt: DateTime.now()));
+                    final w = washes[index];
+                    final washer = siblings.firstWhere((s) => s.id == w.washerId, orElse: () => Sibling(id: '', familyId: '', name: 'Unknown', ageOrder: 0, startingTotal: 0, isAway: false, createdAt: DateTime.now()));
                     return Card(
                       child: ListTile(
-                        leading: const Icon(Icons.calendar_today, color: Colors.teal),
-                        title: Text('${washer.name} washed'),
-                        subtitle: Text(_formatDateTime12Hour(w.loggedAt)),
+                        leading: const Icon(Icons.calendar_today, color: HugasTheme.accentBlue),
+                        title: Text('${washer.name} washed', style: const TextStyle(color: HugasTheme.textPrimary)),
+                        subtitle: Text(_formatDateTime12Hour(w.loggedAt), style: const TextStyle(color: HugasTheme.textSecondary)),
                         trailing: Chip(
                           label: Text(w.status),
-                          backgroundColor: w.status == 'confirmed' ? Colors.green.shade100 : Colors.orange.shade100,
+                          backgroundColor: w.status == 'confirmed' ? HugasTheme.confirmedGreen.withValues(alpha: 0.2) : HugasTheme.awayOrange.withValues(alpha: 0.2),
+                          side: BorderSide(color: w.status == 'confirmed' ? HugasTheme.confirmedGreen : HugasTheme.awayOrange),
                         ),
                       ),
                     );

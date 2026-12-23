@@ -4,15 +4,18 @@ import 'services/supabase_service.dart';
 import 'models/family.dart';
 import 'screens/setup_screen.dart';
 import 'screens/main_screen.dart';
+import 'widgets/feedback_widgets.dart';
 
 // Default Fallback Supabase Credentials
 const String kSupabaseUrl = String.fromEnvironment(
   'SUPABASE_URL',
   defaultValue: 'https://qrxqawyjnuhrkywghfjn.supabase.co',
 );
+
+// Fixed corrupted 'qnon' -> 'anon' role
 const String kSupabaseAnonKey = String.fromEnvironment(
   'SUPABASE_ANON_KEY',
-  defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFyeHFhd3lqbnVocmt5d2doZmpuIiwicm9sZSI6InFub24iLCJpYXQiOjE3OTc5ODc2NDIsImV4cCI6MjExMzU2MzY0Mn0.2wtB6dYkYPjPeUkwjlZT2GnE5yJeCaVtmlOnhLOGt1g',
+  defaultValue: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFyeHFhd3lqbnVocmt5d2doZmpuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc5ODc2NDIsImV4cCI6MjExMzU2MzY0Mn0.2wtB6dYkYPjPeUkwjlZT2GnE5yJeCaVtmlOnhLOGt1g',
 );
 
 void main() async {
@@ -71,10 +74,7 @@ class HugasApp extends StatelessWidget {
 
     return MaterialApp(
       title: 'Hugas Turn',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-        useMaterial3: true,
-      ),
+      theme: HugasTheme.themeData,
       home: homeScreen,
     );
   }
@@ -131,8 +131,6 @@ class _SupabaseInitScreenState extends State<SupabaseInitScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Connect Supabase - Hugas Turn'),
-        backgroundColor: Colors.teal,
-        foregroundColor: Colors.white,
       ),
       body: Padding(
         padding: const EdgeInsets.all(24.0),
@@ -141,7 +139,7 @@ class _SupabaseInitScreenState extends State<SupabaseInitScreen> {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.cleaning_services, size: 80, color: Colors.teal),
+                const Icon(Icons.cleaning_services, size: 80, color: HugasTheme.accentBlue),
                 const SizedBox(height: 16),
                 const Text(
                   'Hugas Turn - API Setup',
@@ -151,7 +149,7 @@ class _SupabaseInitScreenState extends State<SupabaseInitScreen> {
                 const Text(
                   'Double-check your Supabase project URL and Anon Key below:',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey),
+                  style: TextStyle(color: HugasTheme.textSecondary),
                 ),
                 const SizedBox(height: 24),
                 TextField(
@@ -178,8 +176,8 @@ class _SupabaseInitScreenState extends State<SupabaseInitScreen> {
                         icon: const Icon(Icons.arrow_forward),
                         label: const Text('Start Hugas Turn'),
                         style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.teal,
-                          foregroundColor: Colors.white,
+                          backgroundColor: HugasTheme.accentBlue,
+                          foregroundColor: Colors.black,
                           minimumSize: const Size.fromHeight(50),
                         ),
                       ),

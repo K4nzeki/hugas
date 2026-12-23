@@ -41,6 +41,7 @@ class Sibling {
 
   Map<String, dynamic> toJson() {
     return {
+      'id': id,
       'family_id': familyId,
       'name': name,
       'birthday': birthday?.toIso8601String().split('T').first,
@@ -48,6 +49,27 @@ class Sibling {
       'starting_total': startingTotal,
       'is_away': isAway,
       'user_auth_id': userAuthId,
+      'created_at': createdAt.toIso8601String(),
     };
+  }
+
+  Sibling copyWith({
+    String? name,
+    DateTime? birthday,
+    int? ageOrder,
+    int? startingTotal,
+    bool? isAway,
+  }) {
+    return Sibling(
+      id: id,
+      familyId: familyId,
+      name: name ?? this.name,
+      birthday: birthday ?? this.birthday,
+      ageOrder: ageOrder ?? this.ageOrder,
+      startingTotal: startingTotal ?? this.startingTotal,
+      isAway: isAway ?? this.isAway,
+      userAuthId: userAuthId,
+      createdAt: createdAt,
+    );
   }
 }

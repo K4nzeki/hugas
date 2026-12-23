@@ -2,12 +2,14 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/family.dart';
 import '../models/sibling.dart';
-import '../services/supabase_service.dart';
+import '../services/app_store.dart';
+import '../widgets/feedback_widgets.dart';
 import 'today_screen.dart';
 import 'week_screen.dart';
 import 'scoreboard_screen.dart';
 import 'history_screen.dart';
 import 'settings_screen.dart';
+import 'setup_screen.dart';
 
 class MainScreen extends StatefulWidget {
   final Family family;
@@ -19,91 +21,93 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _bottomNavIndex = 0; // 0: My Turn, 1: Week, 2: Scoreboard, 3: History
-  bool _isLoading = true;
-  List<Sibling> _siblings = [];
-  Sibling? _deviceSibling; // The locked profile for this device
+  late AppStore _store;
+  bool _isStoreInitialized = false;
 
   @override
   void initState() {
     super.initState();
-    _loadDeviceProfile();
+    _store = AppStore();
+    _initStoreAndVerifyProfile();
   }
 
-  Future<void> _loadDeviceProfile() async {
-    setState(() => _isLoading = true);
-    try {
-      final siblings = await SupabaseService.instance.getSiblings(widget.family.id);
-      final prefs = await SharedPreferences.getInstance();
-      final deviceSiblingId = prefs.getString('device_sibling_id');
+  Future<void> _initStoreAndVerifyProfile() async {
+    await _store.initStore(widget.family);
+    _store.addListener(_onStoreUpdate);
 
-      Sibling? lockedSibling;
-      if (deviceSiblingId != null) {
-        lockedSibling = siblings.firstWhere(
-          (s) => s.id == deviceSiblingId,
-          orElse: () => siblings.isNotEmpty ? siblings.first : Sibling(id: '', familyId: '', name: 'Unknown', ageOrder: 1, startingTotal: 0, isAway: false, createdAt: DateTime.now()),
-        );
-      } else if (siblings.isNotEmpty) {
-        lockedSibling = siblings.first;
-      }
+    // Verify device profile: If missing or invalid, redirect to SetupScreen instead of defaulting to eldest
+    final prefs = await SharedPreferences.getInstance();
+    final deviceSiblingId = prefs.getString('device_sibling_id');
 
-      if (!mounted) return;
-      setState(() {
-        _siblings = siblings;
-        _deviceSibling = lockedSibling;
-        _isLoading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isLoading = false);
+    if (deviceSiblingId == null || deviceSiblingId.isEmpty) {
+      _redirectToRegistration();
+      return;
     }
+
+    final foundSibling = _store.siblings.where((s) => s.id == deviceSiblingId);
+    if (foundSibling.isEmpty) {
+      _redirectToRegistration();
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _isStoreInitialized = true;
+    });
+  }
+
+  void _redirectToRegistration() {
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(builder: (_) => const SetupScreen()),
+    );
+  }
+
+  void _onStoreUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _store.removeListener(_onStoreUpdate);
+    _store.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
+    if (!_isStoreInitialized || !_store.isInitialized) {
       return Scaffold(
-        appBar: AppBar(title: Text('Hugas Turn (${widget.family.familyCode})'), backgroundColor: Colors.teal),
+        appBar: AppBar(title: Text('Hugas Turn (${widget.family.familyCode})')),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
 
-    Widget bodyWidget;
-    if (_bottomNavIndex == 0) {
-      bodyWidget = _deviceSibling != null
-          ? TodayScreen(
-              family: widget.family,
-              currentUser: _deviceSibling!,
-              siblings: _siblings,
-              onRefreshNeeded: _loadDeviceProfile,
-            )
-          : const Center(child: Text('No locked profile found for this device.'));
-    } else if (_bottomNavIndex == 1) {
-      bodyWidget = WeekScreen(family: widget.family);
-    } else if (_bottomNavIndex == 2) {
-      bodyWidget = ScoreboardScreen(family: widget.family, onResetDone: _loadDeviceProfile);
-    } else {
-      bodyWidget = HistoryScreen(family: widget.family);
+    final currentUser = _store.currentUser;
+    if (currentUser == null) {
+      return const Scaffold(
+        body: Center(child: Text('Please register your profile for this device.')),
+      );
     }
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Hugas Turn - ${_deviceSibling?.name ?? "My Turn"}'),
-        backgroundColor: Colors.teal,
-        foregroundColor: Colors.white,
+        title: Text('Hugas Turn - ${currentUser.name}'),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings),
             tooltip: 'Family Settings (Eldest Only)',
             onPressed: () {
-              if (_deviceSibling == null) return;
+              HugasHaptics.light();
               Navigator.push(
                 context,
                 MaterialPageRoute(
                   builder: (_) => SettingsScreen(
                     family: widget.family,
-                    currentUser: _deviceSibling!,
-                    siblings: _siblings,
-                    onDataChanged: _loadDeviceProfile,
+                    currentUser: currentUser,
+                    siblings: _store.siblings,
+                    appStore: _store,
                   ),
                 ),
               );
@@ -111,18 +115,27 @@ class _MainScreenState extends State<MainScreen> {
           ),
         ],
       ),
-      body: bodyWidget,
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _bottomNavIndex,
-        onTap: (index) => setState(() => _bottomNavIndex = index),
-        selectedItemColor: Colors.teal,
-        unselectedItemColor: Colors.grey,
-        type: BottomNavigationBarType.fixed,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'My Turn'),
-          BottomNavigationBarItem(icon: Icon(Icons.view_week), label: 'Week'),
-          BottomNavigationBarItem(icon: Icon(Icons.leaderboard), label: 'Scoreboard'),
-          BottomNavigationBarItem(icon: Icon(Icons.history), label: 'History'),
+      // IndexedStack ensures 0ms tab switching delay and preserves state
+      body: IndexedStack(
+        index: _bottomNavIndex,
+        children: [
+          TodayScreen(family: widget.family, appStore: _store),
+          WeekScreen(family: widget.family, appStore: _store),
+          ScoreboardScreen(family: widget.family, appStore: _store),
+          HistoryScreen(family: widget.family, appStore: _store),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _bottomNavIndex,
+        onDestinationSelected: (index) {
+          HugasHaptics.light();
+          setState(() => _bottomNavIndex = index);
+        },
+        destinations: const [
+          NavigationDestination(icon: Icon(Icons.person_outline), selectedIcon: Icon(Icons.person), label: 'My Turn'),
+          NavigationDestination(icon: Icon(Icons.view_week_outlined), selectedIcon: Icon(Icons.view_week), label: 'Week'),
+          NavigationDestination(icon: Icon(Icons.leaderboard_outlined), selectedIcon: Icon(Icons.leaderboard), label: 'Scoreboard'),
+          NavigationDestination(icon: Icon(Icons.history_outlined), selectedIcon: Icon(Icons.history), label: 'History'),
         ],
       ),
     );
