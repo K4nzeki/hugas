@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
-import '../models/family.dart';
-import '../models/sibling.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/supabase_service.dart';
 import 'main_screen.dart';
+import '../main.dart';
 
 class SetupScreen extends StatefulWidget {
   const SetupScreen({super.key});
@@ -13,105 +13,166 @@ class SetupScreen extends StatefulWidget {
 
 class _SetupScreenState extends State<SetupScreen> {
   final _familyCodeController = TextEditingController();
+  final _firstNameController = TextEditingController();
+  final _startingTotalController = TextEditingController(text: '0');
+  DateTime? _selectedBirthday;
   bool _isLoading = false;
-  Family? _selectedFamily;
-  List<SiblingSetupItem> _siblingItems = [
-    SiblingSetupItem('Sibling A', 1, 0),
-    SiblingSetupItem('Sibling B', 2, 0),
-    SiblingSetupItem('Sibling C', 3, 0),
-  ];
 
-  Future<void> _findOrCreateFamily() async {
-    final code = _familyCodeController.text.trim();
-    if (code.isEmpty) {
+  @override
+  void initState() {
+    super.initState();
+    _checkSavedFamilyCode();
+  }
+
+  Future<void> _checkSavedFamilyCode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final savedCode = prefs.getString('saved_family_code');
+    if (savedCode != null && savedCode.isNotEmpty) {
+      _familyCodeController.text = savedCode;
+    }
+  }
+
+  Future<void> _pickBirthday() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: DateTime(now.year - 15, now.month, now.day),
+      firstDate: DateTime(1950),
+      lastDate: now,
+      helpText: 'Select Your Birthday (to determine eldest age order)',
+    );
+    if (picked != null) {
+      setState(() => _selectedBirthday = picked);
+    }
+  }
+
+  Future<void> _registerAndLaunch() async {
+    final familyCode = _familyCodeController.text.trim();
+    final firstName = _firstNameController.text.trim();
+    final startingTotal = int.tryParse(_startingTotalController.text) ?? 0;
+
+    if (familyCode.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please enter a family code')),
+        const SnackBar(content: Text('Please enter your Family Code')),
+      );
+      return;
+    }
+
+    if (firstName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter your First Name')),
+      );
+      return;
+    }
+
+    if (_selectedBirthday == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select your Birthday so we know who is eldest')),
       );
       return;
     }
 
     setState(() => _isLoading = true);
     try {
-      var family = await SupabaseService.instance.getFamilyByCode(code);
-      family ??= await SupabaseService.instance.createFamily(code);
+      // Find or create family
+      var family = await SupabaseService.instance.getFamilyByCode(familyCode);
+      family ??= await SupabaseService.instance.createFamily(familyCode);
 
-      final existingSiblings = await SupabaseService.instance.getSiblings(family.id);
+      final validFamily = family; // Non-nullable local variable
 
-      setState(() {
-        _selectedFamily = family;
-        if (existingSiblings.isNotEmpty) {
-          _siblingItems = existingSiblings
-              .map((s) => SiblingSetupItem(s.name, s.ageOrder, s.startingTotal, id: s.id))
-              .toList();
-        }
-        _isLoading = false;
-      });
-    } catch (e) {
-      setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error: $e')),
+      // Register sibling account (no password needed, age_order calculated by birthday)
+      final registeredSibling = await SupabaseService.instance.registerSiblingAccount(
+        familyId: validFamily.id,
+        name: firstName,
+        birthday: _selectedBirthday!,
+        startingTotal: startingTotal,
       );
-    }
-  }
 
-  Future<void> _saveAndEnter() async {
-    if (_selectedFamily == null) return;
-
-    setState(() => _isLoading = true);
-    try {
-      // Save siblings if not already saved
-      final existing = await SupabaseService.instance.getSiblings(_selectedFamily!.id);
-      if (existing.isEmpty) {
-        for (var item in _siblingItems) {
-          await SupabaseService.instance.createSibling(
-            familyId: _selectedFamily!.id,
-            name: item.name,
-            ageOrder: item.ageOrder,
-            startingTotal: item.startingTotal,
-          );
-        }
-      }
+      // Save credentials permanently on this phone so user never logs in again
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('saved_family_code', familyCode);
+      await prefs.setString('saved_family_id', validFamily.id);
+      await prefs.setString('device_family_id', validFamily.id);
+      await prefs.setString('device_sibling_id', registeredSibling.id);
 
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
-          builder: (_) => MainScreen(family: _selectedFamily!),
+          builder: (_) => MainScreen(family: validFamily),
         ),
       );
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoading = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving setup: $e')),
+      showDialog(
+        context: context,
+        builder: (_) => AlertDialog(
+          title: const Text('Registration Error'),
+          content: Text('Could not register account:\n$e'),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.pop(context);
+                Navigator.pushReplacement(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SupabaseInitScreen()),
+                );
+              },
+              child: const Text('Update API Keys'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('OK'),
+            ),
+          ],
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final birthdayString = _selectedBirthday != null
+        ? '${_selectedBirthday!.month}/${_selectedBirthday!.day}/${_selectedBirthday!.year}'
+        : 'Tap to Select Birthday';
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Hugas Turn - Family Setup'),
+        title: const Text('Hugas Turn - Register Account'),
         backgroundColor: Colors.teal,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.settings),
+            tooltip: 'Update API Keys',
+            onPressed: () {
+              Navigator.pushReplacement(
+                context,
+                MaterialPageRoute(builder: (_) => const SupabaseInitScreen()),
+              );
+            },
+          ),
+        ],
       ),
       body: Padding(
-        padding: const EdgeInsets.all(16.0),
+        padding: const EdgeInsets.all(24.0),
         child: _isLoading
             ? const Center(child: CircularProgressIndicator())
-            : _selectedFamily == null
-                ? Column(
+            : Center(
+                child: SingleChildScrollView(
+                  child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       const Icon(Icons.cleaning_services, size: 80, color: Colors.teal),
                       const SizedBox(height: 16),
                       const Text(
-                        'Welcome to Hugas Turn!',
+                        'Sibling Registration',
                         style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Enter your shared family code to join or create your family group.',
+                        'No password needed! Enter your name and birthday so the app knows who is eldest.',
                         textAlign: TextAlign.center,
                         style: TextStyle(color: Colors.grey),
                       ),
@@ -124,102 +185,50 @@ class _SetupScreenState extends State<SetupScreen> {
                         ),
                       ),
                       const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: _findOrCreateFamily,
-                        icon: const Icon(Icons.login),
-                        label: const Text('Continue'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.teal,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size.fromHeight(50),
+                      TextField(
+                        controller: _firstNameController,
+                        decoration: const InputDecoration(
+                          labelText: 'First Name',
+                          hintText: 'e.g. Alex',
+                          border: OutlineInputBorder(),
                         ),
                       ),
-                    ],
-                  )
-                : ListView(
-                    children: [
-                      Text(
-                        'Family: ${_selectedFamily!.familyCode}',
-                        style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Colors.teal),
-                      ),
-                      const SizedBox(height: 8),
-                      const Text(
-                        'Configure Siblings, Age Order (1 = Eldest), and Starting Totals from old sheet:',
-                        style: TextStyle(color: Colors.grey),
+                      const SizedBox(height: 16),
+                      OutlinedButton.icon(
+                        onPressed: _pickBirthday,
+                        icon: const Icon(Icons.cake, color: Colors.teal),
+                        label: Text('Birthday: $birthdayString', style: const TextStyle(fontSize: 16, color: Colors.teal)),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: const Size.fromHeight(50),
+                          side: const BorderSide(color: Colors.teal),
+                        ),
                       ),
                       const SizedBox(height: 16),
-                      ..._siblingItems.asMap().entries.map((entry) {
-                        final index = entry.key;
-                        final item = entry.value;
-                        return Card(
-                          margin: const EdgeInsets.symmetric(vertical: 8),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12.0),
-                            child: Column(
-                              children: [
-                                TextField(
-                                  controller: TextEditingController(text: item.name),
-                                  onChanged: (val) => item.name = val,
-                                  decoration: InputDecoration(labelText: 'Sibling ${index + 1} Name'),
-                                ),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextField(
-                                        controller: TextEditingController(text: item.ageOrder.toString()),
-                                        keyboardType: TextInputType.number,
-                                        onChanged: (val) => item.ageOrder = int.tryParse(val) ?? 1,
-                                        decoration: const InputDecoration(labelText: 'Age Order (1=Eldest)'),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 16),
-                                    Expanded(
-                                      child: TextField(
-                                        controller: TextEditingController(text: item.startingTotal.toString()),
-                                        keyboardType: TextInputType.number,
-                                        onChanged: (val) => item.startingTotal = int.tryParse(val) ?? 0,
-                                        decoration: const InputDecoration(labelText: 'Starting Total (Old Sheet)'),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }),
-                      const SizedBox(height: 16),
-                      ElevatedButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            _siblingItems.add(SiblingSetupItem('Sibling ${_siblingItems.length + 1}', _siblingItems.length + 1, 0));
-                          });
-                        },
-                        icon: const Icon(Icons.add),
-                        label: const Text('Add Another Sibling'),
+                      TextField(
+                        controller: _startingTotalController,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Starting Total (Old Sheet Washes)',
+                          hintText: '0',
+                          border: OutlineInputBorder(),
+                        ),
                       ),
                       const SizedBox(height: 24),
-                      ElevatedButton(
-                        onPressed: _saveAndEnter,
+                      ElevatedButton.icon(
+                        onPressed: _registerAndLaunch,
+                        icon: const Icon(Icons.arrow_forward),
+                        label: const Text('Register & Start Hugas Turn'),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.teal,
                           foregroundColor: Colors.white,
                           minimumSize: const Size.fromHeight(50),
                         ),
-                        child: const Text('Save & Open Hugas Turn'),
                       ),
                     ],
                   ),
+                ),
+              ),
       ),
     );
   }
-}
-
-class SiblingSetupItem {
-  String name;
-  int ageOrder;
-  int startingTotal;
-  String? id;
-
-  SiblingSetupItem(this.name, this.ageOrder, this.startingTotal, {this.id});
 }

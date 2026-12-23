@@ -2,8 +2,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/family.dart';
 import '../models/sibling.dart';
 import '../models/wash.dart';
-import '../models/swap.dart';
-import '../models/history_log.dart';
 
 class SupabaseService {
   static final SupabaseService instance = SupabaseService._init();
@@ -39,7 +37,7 @@ class SupabaseService {
     return Family.fromJson(response);
   }
 
-  // Sibling Operations
+  // Sibling Operations & Registration
   Future<List<Sibling>> getSiblings(String familyId) async {
     final response = await client
         .from('siblings')
@@ -54,19 +52,136 @@ class SupabaseService {
     required String name,
     required int ageOrder,
     required int startingTotal,
+    DateTime? birthday,
   }) async {
-    final response = await client
+    Map<String, dynamic> insertData = {
+      'family_id': familyId,
+      'name': name,
+      'age_order': ageOrder,
+      'starting_total': startingTotal,
+      'is_away': false,
+    };
+    if (birthday != null) {
+      insertData['birthday'] = birthday.toIso8601String().split('T').first;
+    }
+
+    try {
+      final response = await client
+          .from('siblings')
+          .insert(insertData)
+          .select()
+          .single();
+      await recalculateAgeOrders(familyId);
+      return Sibling.fromJson(response);
+    } catch (e) {
+      // Fallback if birthday column is missing in DB
+      if (insertData.containsKey('birthday')) {
+        insertData.remove('birthday');
+        final response = await client
+            .from('siblings')
+            .insert(insertData)
+            .select()
+            .single();
+        return Sibling.fromJson(response);
+      }
+      rethrow;
+    }
+  }
+
+  // Register account with name & birthday (No password needed).
+  // Automatically calculates age_order by birthday sorting (earliest birthday = eldest).
+  // Gracefully handles missing 'birthday' column in database schema.
+  Future<Sibling> registerSiblingAccount({
+    required String familyId,
+    required String name,
+    required DateTime birthday,
+    int startingTotal = 0,
+  }) async {
+    final existingResponse = await client
         .from('siblings')
-        .insert({
-          'family_id': familyId,
-          'name': name,
-          'age_order': ageOrder,
-          'starting_total': startingTotal,
-          'is_away': false,
-        })
         .select()
+        .eq('family_id', familyId)
+        .eq('name', name)
+        .maybeSingle();
+
+    String siblingId;
+    final birthdayStr = birthday.toIso8601String().split('T').first;
+
+    if (existingResponse != null) {
+      siblingId = existingResponse['id'];
+      try {
+        await client.from('siblings').update({
+          'birthday': birthdayStr,
+          'starting_total': startingTotal,
+        }).eq('id', siblingId);
+      } catch (_) {
+        // Fallback if birthday column missing
+        await client.from('siblings').update({
+          'starting_total': startingTotal,
+        }).eq('id', siblingId);
+      }
+    } else {
+      Map<String, dynamic> insertData = {
+        'family_id': familyId,
+        'name': name,
+        'birthday': birthdayStr,
+        'age_order': 99,
+        'starting_total': startingTotal,
+        'is_away': false,
+      };
+
+      try {
+        final insertResponse = await client
+            .from('siblings')
+            .insert(insertData)
+            .select()
+            .single();
+        siblingId = insertResponse['id'];
+      } catch (e) {
+        // Fallback if birthday column missing in database
+        insertData.remove('birthday');
+        final insertResponse = await client
+            .from('siblings')
+            .insert(insertData)
+            .select()
+            .single();
+        siblingId = insertResponse['id'];
+      }
+    }
+
+    try {
+      await recalculateAgeOrders(familyId);
+    } catch (_) {}
+
+    final updatedSibling = await client
+        .from('siblings')
+        .select()
+        .eq('id', siblingId)
         .single();
-    return Sibling.fromJson(response);
+
+    return Sibling.fromJson(updatedSibling);
+  }
+
+  Future<void> recalculateAgeOrders(String familyId) async {
+    final allSiblings = await getSiblings(familyId);
+    if (allSiblings.isEmpty) return;
+
+    allSiblings.sort((a, b) {
+      if (a.birthday == null && b.birthday == null) return a.createdAt.compareTo(b.createdAt);
+      if (a.birthday == null) return 1;
+      if (b.birthday == null) return -1;
+      return a.birthday!.compareTo(b.birthday!);
+    });
+
+    for (int i = 0; i < allSiblings.length; i++) {
+      final newAgeOrder = i + 1; // 1 = eldest
+      try {
+        await client
+            .from('siblings')
+            .update({'age_order': newAgeOrder})
+            .eq('id', allSiblings[i].id);
+      } catch (_) {}
+    }
   }
 
   Future<void> updateAwayStatus(String siblingId, bool isAway) async {
@@ -117,9 +232,15 @@ class SupabaseService {
     }).eq('id', washId);
   }
 
+  // Reset counters for restarting rotation
+  Future<void> resetFamilyCounters(String familyId) async {
+    await client.from('washes').delete().eq('family_id', familyId);
+    await client.from('siblings').update({'starting_total': 0}).eq('family_id', familyId);
+  }
+
   // Helper algorithm to determine WHO IS NEXT:
   // Available sibling with fewest confirmed washes. If tied, pick the one who washed least recently.
-  // A new sibling starts with the lowest current total so they don't do many washes in a row.
+  // Skips any sibling who is currently marked as Away.
   Future<Sibling?> computeNextSibling(String familyId) async {
     final siblings = await getSiblings(familyId);
     final availableSiblings = siblings.where((s) => !s.isAway).toList();
@@ -131,7 +252,6 @@ class SupabaseService {
     final washes = await getWashes(familyId);
     final confirmedWashes = washes.where((w) => w.status == 'confirmed').toList();
 
-    // Calculate total washes per sibling (startingTotal + confirmed washes count)
     Map<String, int> washCounts = {};
     Map<String, DateTime> lastWashTime = {};
 
@@ -147,7 +267,6 @@ class SupabaseService {
       }
     }
 
-    // Find minimum wash count among available siblings
     int minWashes = 999999;
     for (var s in availableSiblings) {
       int count = washCounts[s.id] ?? 0;
@@ -156,36 +275,32 @@ class SupabaseService {
       }
     }
 
-    // Candidates with minimum washes
     final candidates = availableSiblings
         .where((s) => (washCounts[s.id] ?? 0) == minWashes)
         .toList();
 
     if (candidates.length == 1) return candidates.first;
 
-    // Tie-breaker: pick the one who washed least recently (or earliest last wash time, or null last wash time)
     candidates.sort((a, b) {
       final timeA = lastWashTime[a.id];
       final timeB = lastWashTime[b.id];
       if (timeA == null && timeB == null) return a.ageOrder.compareTo(b.ageOrder);
-      if (timeA == null) return -1; // Never washed before gets priority
+      if (timeA == null) return -1;
       if (timeB == null) return 1;
-      return timeA.compareTo(timeB); // Oldest last wash time first
+      return timeA.compareTo(timeB);
     });
 
     return candidates.first;
   }
 
-  // Helper to determine Eldest Available Confirmer (excluding washer if possible)
+  // Helper to determine Eldest Available Confirmer
   Sibling? getEldestConfirmer(List<Sibling> siblings, String washerId) {
     final available = siblings.where((s) => !s.isAway).toList();
     available.sort((a, b) => a.ageOrder.compareTo(b.ageOrder));
 
-    // Find eldest available who is not the washer
     for (var s in available) {
       if (s.id != washerId) return s;
     }
-    // If all available are the washer, return eldest available anyway
     if (available.isNotEmpty) return available.first;
     return null;
   }

@@ -1,17 +1,23 @@
-# hugas
+# Hugas Turn
 
-A new Flutter project.
+An Android app built with Flutter and Supabase that replaces dishwashing spreadsheets for siblings so they stop arguing about whose turn it is.
 
-## Getting Started
+## Security & GitHub Safety
 
-This project is a starting point for a Flutter application.
+To prevent your Supabase API keys from being exposed when you push this repository to GitHub, this project uses Dart compile-time environment variables (`--dart-define`). No credentials are hardcoded in the codebase.
 
-A few resources to get you started if this is your first Flutter project:
+### Running and Building Securely
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+Pass your Supabase URL and Anon Key at compile time:
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+- **Run in Development**:
+  ```bash
+  flutter run --dart-define=SUPABASE_URL=https://your-project.supabase.co --dart-define=SUPABASE_ANON_KEY=your-anon-key
+  ```
+
+- **Build Release APK**:
+  ```bash
+  flutter build apk --release --dart-define=SUPABASE_URL=https://your-project.supabase.co --dart-define=SUPABASE_ANON_KEY=your-anon-key
+  ```
+
+If no `--dart-define` values are provided, the app presents a secure setup screen on first launch to connect.

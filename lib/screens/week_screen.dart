@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../models/family.dart';
 import '../models/sibling.dart';
 import '../models/wash.dart';
@@ -28,24 +28,26 @@ class _WeekScreenState extends State<WeekScreen> {
     try {
       final siblings = await SupabaseService.instance.getSiblings(widget.family.id);
       final washes = await SupabaseService.instance.getWashes(widget.family.id);
+      if (!mounted) return;
       setState(() {
         _siblings = siblings;
         _washes = washes;
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() => _isLoading = false);
     }
   }
 
-  Future<void> _toggleAway(Sibling sibling) async {
-    try {
-      await SupabaseService.instance.updateAwayStatus(sibling.id, !sibling.isAway);
-      await _loadData();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error updating away status: $e')));
-    }
+  String _formatDateTime12Hour(DateTime dt) {
+    final local = dt.toLocal();
+    int hour = local.hour;
+    String period = hour >= 12 ? 'PM' : 'AM';
+    hour = hour % 12;
+    if (hour == 0) hour = 12;
+    String minute = local.minute.toString().padLeft(2, '0');
+    return '${local.month}/${local.day}/${local.year} at $hour:$minute $period';
   }
 
   @override
@@ -59,33 +61,30 @@ class _WeekScreenState extends State<WeekScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('Away Status Management:', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 8),
-          const Text('Mark dates/times when siblings are away so they are skipped in turn rotation.', style: TextStyle(color: Colors.grey)),
-          const SizedBox(height: 12),
-          ..._siblings.map((s) => SwitchListTile(
-                title: Text(s.name),
-                subtitle: Text(s.isAway ? 'Currently Away' : 'Available'),
-                value: s.isAway,
-                onChanged: (_) => _toggleAway(s),
-              )),
-          const Divider(height: 32),
           const Text('Weekly Wash Schedule (Monday - Sunday):', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
           const SizedBox(height: 12),
-          ..._washes.map((w) {
-            final washer = _siblings.firstWhere((s) => s.id == w.washerId, orElse: () => Sibling(id: '', familyId: '', name: 'Unknown', ageOrder: 0, startingTotal: 0, isAway: false, createdAt: DateTime.now()));
-            return Card(
-              child: ListTile(
-                leading: const Icon(Icons.calendar_today, color: Colors.teal),
-                title: Text('${washer.name} washed'),
-                subtitle: Text('${w.loggedAt.toLocal()}'),
-                trailing: Chip(
-                  label: Text(w.status),
-                  backgroundColor: w.status == 'confirmed' ? Colors.green.shade100 : Colors.orange.shade100,
+          _washes.isEmpty
+              ? const Card(child: Padding(padding: EdgeInsets.all(16.0), child: Text('No washes recorded yet.')))
+              : ListView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: _washes.length,
+                  itemBuilder: (context, index) {
+                    final w = _washes[index];
+                    final washer = _siblings.firstWhere((s) => s.id == w.washerId, orElse: () => Sibling(id: '', familyId: '', name: 'Unknown', ageOrder: 0, startingTotal: 0, isAway: false, createdAt: DateTime.now()));
+                    return Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.calendar_today, color: Colors.teal),
+                        title: Text('${washer.name} washed'),
+                        subtitle: Text(_formatDateTime12Hour(w.loggedAt)),
+                        trailing: Chip(
+                          label: Text(w.status),
+                          backgroundColor: w.status == 'confirmed' ? Colors.green.shade100 : Colors.orange.shade100,
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              ),
-            );
-          }),
         ],
       ),
     );

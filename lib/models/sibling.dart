@@ -2,7 +2,8 @@ class Sibling {
   final String id;
   final String familyId;
   final String name;
-  final int ageOrder; // 1 = eldest, 2 = second eldest, etc.
+  final DateTime? birthday;
+  final int ageOrder; // 1 = eldest (earliest birthday)
   final int startingTotal;
   final bool isAway;
   final String? userAuthId;
@@ -12,6 +13,7 @@ class Sibling {
     required this.id,
     required this.familyId,
     required this.name,
+    this.birthday,
     required this.ageOrder,
     required this.startingTotal,
     required this.isAway,
@@ -24,6 +26,9 @@ class Sibling {
       id: json['id'] ?? '',
       familyId: json['family_id'] ?? '',
       name: json['name'] ?? '',
+      birthday: json['birthday'] != null
+          ? DateTime.tryParse(json['birthday'].toString())
+          : null,
       ageOrder: json['age_order'] ?? 1,
       startingTotal: json['starting_total'] ?? 0,
       isAway: json['is_away'] ?? false,
@@ -38,28 +43,11 @@ class Sibling {
     return {
       'family_id': familyId,
       'name': name,
+      'birthday': birthday?.toIso8601String().split('T').first,
       'age_order': ageOrder,
       'starting_total': startingTotal,
       'is_away': isAway,
       'user_auth_id': userAuthId,
     };
-  }
-
-  Sibling copyWith({
-    String? name,
-    int? ageOrder,
-    int? startingTotal,
-    bool? isAway,
-  }) {
-    return Sibling(
-      id: id,
-      familyId: familyId,
-      name: name ?? this.name,
-      ageOrder: ageOrder ?? this.ageOrder,
-      startingTotal: startingTotal ?? this.startingTotal,
-      isAway: isAway ?? this.isAway,
-      userAuthId: userAuthId,
-      createdAt: createdAt,
-    );
   }
 }
