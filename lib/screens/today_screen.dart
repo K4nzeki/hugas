@@ -5,7 +5,7 @@ import '../models/wash.dart';
 import '../services/app_store.dart';
 import '../widgets/feedback_widgets.dart';
 
-class TodayScreen extends StatelessWidget {
+class TodayScreen extends StatefulWidget {
   final Family family;
   final AppStore appStore;
 
@@ -14,6 +14,34 @@ class TodayScreen extends StatelessWidget {
     required this.family,
     required this.appStore,
   });
+
+  @override
+  State<TodayScreen> createState() => _TodayScreenState();
+}
+
+class _TodayScreenState extends State<TodayScreen> {
+  String? _lastSeenNotification;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.appStore.addListener(_onStoreNotification);
+  }
+
+  @override
+  void dispose() {
+    widget.appStore.removeListener(_onStoreNotification);
+    super.dispose();
+  }
+
+  void _onStoreNotification() {
+    if (!mounted) return;
+    final notif = widget.appStore.latestFamilyNotification;
+    if (notif != null && notif != _lastSeenNotification) {
+      _lastSeenNotification = notif;
+      HudPill.show(context, notif);
+    }
+  }
 
   String _formatTime12Hour(DateTime dt) {
     final local = dt.toLocal();
@@ -28,7 +56,7 @@ class TodayScreen extends StatelessWidget {
   void _toggleAway(BuildContext context, Sibling currentUser) async {
     HugasHaptics.light();
     final newAway = !currentUser.isAway;
-    final success = await appStore.toggleAwayOptimistic(currentUser);
+    final success = await widget.appStore.toggleAwayOptimistic(currentUser);
     if (!context.mounted) return;
 
     if (success) {
@@ -40,7 +68,7 @@ class TodayScreen extends StatelessWidget {
 
   void _logWash(BuildContext context, Sibling currentUser) async {
     HugasHaptics.medium();
-    final success = await appStore.logWashOptimistic(currentUser.id);
+    final success = await widget.appStore.logWashOptimistic(currentUser.id);
     if (!context.mounted) return;
 
     if (success) {
@@ -52,7 +80,7 @@ class TodayScreen extends StatelessWidget {
 
   void _confirmWash(BuildContext context, Wash wash, Sibling currentUser) async {
     HugasHaptics.medium();
-    final success = await appStore.confirmWashOptimistic(wash, currentUser.id);
+    final success = await widget.appStore.confirmWashOptimistic(wash, currentUser.id);
     if (!context.mounted) return;
 
     if (success) {
@@ -62,10 +90,15 @@ class TodayScreen extends StatelessWidget {
     }
   }
 
-  void _showWhosNextBottomSheet(BuildContext context, Sibling currentUser) {
+  void _showWhosNextBottomSheet(BuildContext context, Sibling currentUser) async {
     HugasHaptics.light();
-    final next = appStore.nextSibling;
-    final awaySiblings = appStore.siblings.where((s) => s.isAway).map((s) => s.name).toList();
+    await widget.appStore.refreshFromNetwork();
+    await widget.appStore.sendWhosNextNotification(currentUser, widget.appStore.nextSibling);
+
+    if (!context.mounted) return;
+
+    final next = widget.appStore.nextSibling;
+    final awaySiblings = widget.appStore.siblings.where((s) => s.isAway).map((s) => s.name).toList();
     final isMe = next?.id == currentUser.id;
 
     showModalBottomSheet(
@@ -175,12 +208,12 @@ class TodayScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final currentUser = appStore.currentUser;
+    final currentUser = widget.appStore.currentUser;
     if (currentUser == null) return const SizedBox.shrink();
 
-    final washes = appStore.washes;
-    final siblings = appStore.siblings;
-    final next = appStore.nextSibling;
+    final washes = widget.appStore.washes;
+    final siblings = widget.appStore.siblings;
+    final next = widget.appStore.nextSibling;
 
     final todayWashes = washes.where((w) {
       final now = DateTime.now().toLocal();
@@ -194,7 +227,7 @@ class TodayScreen extends StatelessWidget {
 
     return RefreshIndicator(
       onRefresh: () async {
-        await appStore.refreshFromNetwork();
+        await widget.appStore.refreshFromNetwork();
       },
       child: ListView(
         padding: const EdgeInsets.all(16),
@@ -307,7 +340,7 @@ class TodayScreen extends StatelessWidget {
             const SizedBox(height: 8),
             ...pendingWashes.map((pw) {
               final washer = siblings.firstWhere((s) => s.id == pw.washerId, orElse: () => Sibling(id: '', familyId: '', name: 'Unknown', ageOrder: 0, startingTotal: 0, isAway: false, createdAt: DateTime.now()));
-              final eldestConfirmer = appStore.getEldestConfirmer(pw.washerId);
+              final eldestConfirmer = widget.appStore.getEldestConfirmer(pw.washerId);
               final isEldestConfirmer = eldestConfirmer != null && eldestConfirmer.id == currentUser.id;
 
               return Card(

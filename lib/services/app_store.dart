@@ -15,6 +15,7 @@ class AppStore extends ChangeNotifier {
   bool isInitialized = false;
   bool isRefreshing = false;
   String? errorMessage;
+  String? latestFamilyNotification;
 
   RealtimeChannel? _realtimeChannel;
 
@@ -120,7 +121,7 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  // Setup Supabase Realtime listeners for siblings & washes
+  // Setup Supabase Realtime listeners for siblings, washes & notifications
   void _setupRealtimeSubscription() {
     if (family == null) return;
     try {
@@ -153,7 +154,43 @@ class AppStore extends ChangeNotifier {
               refreshFromNetwork();
             },
           )
+          .onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'notifications',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'family_id',
+              value: family!.id,
+            ),
+            callback: (payload) {
+              final newRecord = payload.newRecord;
+              if (newRecord != null) {
+                final senderId = newRecord['sender_id'];
+                if (currentUser == null || senderId != currentUser!.id) {
+                  latestFamilyNotification = newRecord['message'];
+                  notifyListeners();
+                }
+              }
+            },
+          )
           .subscribe();
+    } catch (_) {}
+  }
+
+  // Broadcast "Who's Next?" notification to all family devices
+  Future<void> sendWhosNextNotification(Sibling sender, Sibling? nextWasher) async {
+    if (family == null) return;
+    try {
+      final msg = nextWasher != null
+          ? '${sender.name} checked Who\'s Next: ${nextWasher.name} is up!'
+          : '${sender.name} checked Who\'s Next!';
+
+      await SupabaseService.instance.client.from('notifications').insert({
+        'family_id': family!.id,
+        'sender_id': sender.id,
+        'message': msg,
+      });
     } catch (_) {}
   }
 
@@ -231,7 +268,6 @@ class AppStore extends ChangeNotifier {
     final oldState = sibling.isAway;
     final newState = !oldState;
 
-    // Update in local store immediately
     final index = siblings.indexWhere((s) => s.id == sibling.id);
     if (index != -1) {
       siblings[index] = sibling.copyWith(isAway: newState);
@@ -246,7 +282,6 @@ class AppStore extends ChangeNotifier {
       await SupabaseService.instance.updateAwayStatus(sibling.id, newState);
       return true;
     } catch (e) {
-      // Rollback on error
       if (index != -1) {
         siblings[index] = sibling.copyWith(isAway: oldState);
         if (currentUser?.id == sibling.id) {
@@ -275,7 +310,6 @@ class AppStore extends ChangeNotifier {
 
     washes.insert(0, tempWash);
 
-    // If washer was away, optimistically lift away status
     int siblingIdx = siblings.indexWhere((s) => s.id == washerId);
     bool wasAway = false;
     if (siblingIdx != -1 && siblings[siblingIdx].isAway) {
@@ -297,7 +331,6 @@ class AppStore extends ChangeNotifier {
         loggedAt: now,
       );
 
-      // Replace temp wash with real wash from server
       int tempIdx = washes.indexWhere((w) => w.id == tempId);
       if (tempIdx != -1) {
         washes[tempIdx] = realWash;
@@ -306,7 +339,6 @@ class AppStore extends ChangeNotifier {
       _saveToCache();
       return true;
     } catch (e) {
-      // Rollback on error
       washes.removeWhere((w) => w.id == tempId);
       if (wasAway && siblingIdx != -1) {
         siblings[siblingIdx] = siblings[siblingIdx].copyWith(isAway: true);
@@ -337,7 +369,6 @@ class AppStore extends ChangeNotifier {
       createdAt: wash.createdAt,
     );
 
-    // Lift away status for washer
     int washerIdx = siblings.indexWhere((s) => s.id == wash.washerId);
     bool washerWasAway = false;
     if (washerIdx != -1 && siblings[washerIdx].isAway) {
@@ -359,7 +390,6 @@ class AppStore extends ChangeNotifier {
       );
       return true;
     } catch (e) {
-      // Rollback
       if (washIdx != -1) {
         washes[washIdx] = wash;
       }
