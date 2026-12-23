@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/family.dart';
-import '../models/sibling.dart';
 import '../services/app_store.dart';
 import '../widgets/feedback_widgets.dart';
 import 'today_screen.dart';
@@ -33,9 +32,11 @@ class _MainScreenState extends State<MainScreen> {
 
   Future<void> _initStoreAndVerifyProfile() async {
     await _store.initStore(widget.family);
+    // Ensure we fetch from network so newly registered siblings are loaded immediately
+    await _store.refreshFromNetwork();
+
     _store.addListener(_onStoreUpdate);
 
-    // Verify device profile: If missing or invalid, redirect to SetupScreen instead of defaulting to eldest
     final prefs = await SharedPreferences.getInstance();
     final deviceSiblingId = prefs.getString('device_sibling_id');
 
@@ -44,10 +45,19 @@ class _MainScreenState extends State<MainScreen> {
       return;
     }
 
-    final foundSibling = _store.siblings.where((s) => s.id == deviceSiblingId);
+    var foundSibling = _store.siblings.where((s) => s.id == deviceSiblingId);
     if (foundSibling.isEmpty) {
-      _redirectToRegistration();
-      return;
+      // Retry refresh once in case network was slow
+      await _store.refreshFromNetwork();
+      foundSibling = _store.siblings.where((s) => s.id == deviceSiblingId);
+
+      if (foundSibling.isEmpty && _store.siblings.isNotEmpty) {
+        // Fallback to first available sibling to prevent registration loop
+        await prefs.setString('device_sibling_id', _store.siblings.first.id);
+      } else if (foundSibling.isEmpty) {
+        _redirectToRegistration();
+        return;
+      }
     }
 
     if (!mounted) return;

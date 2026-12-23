@@ -320,7 +320,6 @@ class AppStore extends ChangeNotifier {
 
   // OPTIMISTIC UI: Confirm Wash (0ms local frame update + background sync + rollback)
   Future<bool> confirmWashOptimistic(Wash wash, String confirmerId) async {
-    final oldStatus = wash.status;
     final now = DateTime.now();
 
     int washIdx = washes.indexWhere((w) => w.id == wash.id);

@@ -22,7 +22,6 @@ class HugasTheme {
       colorScheme: const ColorScheme.dark(
         primary: accentBlue,
         surface: darkCard,
-        background: darkBackground,
         error: destructiveRed,
         onPrimary: Colors.black,
         onSurface: textPrimary,
@@ -43,14 +42,14 @@ class HugasTheme {
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: darkCard,
         indicatorColor: accentBlue.withValues(alpha: 0.2),
-        iconTheme: MaterialStateProperty.resolveWith((states) {
-          if (states.contains(MaterialState.selected)) {
+        iconTheme: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
             return const IconThemeData(color: accentBlue);
           }
           return const IconThemeData(color: textSecondary);
         }),
-        labelTextStyle: MaterialStateProperty.resolveWith((states) {
-          if (states.contains(MaterialState.selected)) {
+        labelTextStyle: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.selected)) {
             return const TextStyle(color: accentBlue, fontWeight: FontWeight.bold, fontSize: 12);
           }
           return const TextStyle(color: textSecondary, fontSize: 12);
@@ -193,7 +192,7 @@ class TurnQueueVisualizer extends StatelessWidget {
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: siblings.length,
-            separatorBuilder: (_, __) => Container(
+            separatorBuilder: (context, index) => Container(
               width: 24,
               height: 2,
               margin: const EdgeInsets.only(top: 20),
